@@ -127,7 +127,7 @@ Resource limits and search extraction behavior are configured in [`server/search
 | `CYPHER_PORT` | `5173` (Vite) | `3000` (Nginx on `127.0.0.1`) | Frontend host port |
 | `DATABASE_PATH` | `/home/sidharth/localmind/database/cypher.db` | `/data/cypher.db` | SQLite database file path |
 | `OLLAMA_BASE_URL` | `http://172.17.0.1:11434` | `http://host.docker.internal:11434` | Host Ollama API endpoint |
-| `SEARXNG_BASE_URL` | `http://127.0.0.1:8080` | `http://localmind-searxng:8080` | SearXNG API endpoint |
+| `SEARXNG_BASE_URL` | `http://127.0.0.1:8080` | `http://searxng:8080` | SearXNG API endpoint |
 
 ---
 
@@ -135,20 +135,20 @@ Resource limits and search extraction behavior are configured in [`server/search
 
 ### 1. Prerequisites
 
-1. **Ollama & Qwen 3.5 9B**:
-   Ensure Ollama is running natively on the host with `qwen3.5:9b` available:
+1. **Ollama & Qwen 3.5 9B (Native Host)**:
+   Ensure Ollama is running on the host (listening on `172.17.0.1:11434` so both native dev and Docker containers via `host.docker.internal:11434` can reach it without exposing port `11434` publicly) with `qwen3.5:9b` downloaded:
    ```bash
    ollama pull qwen3.5:9b
    ```
-2. **SearXNG (Docker)**:
-   Ensure the `localmind-searxng` container is running with JSON format enabled (exposed on `127.0.0.1:8080` and attached to the `searxng_default` Docker network).
+2. **SearXNG Configuration & Cache**:
+   SearXNG settings live on the host at `/home/sidharth/localmind/searxng/config/settings.yml` (with `json` format enabled) and its persistent cache volume is mounted at `/var/cache/searxng`.
 
 ### 2. Native Development
 
-Install dependencies and launch both the Express backend (with `.env.development`) and Vite frontend concurrently:
+Install dependencies and launch both the Express backend (loading `.env.development`) and Vite frontend concurrently:
 
 ```bash
-cd cypher
+cd /home/sidharth/Documents/cypher
 npm install
 npm run dev
 ```
@@ -157,16 +157,40 @@ Open `http://localhost:5173`.
 
 ### 3. Docker Compose Deployment (Production)
 
-Cypher runs as two containers via [`docker-compose.yml`](file:///home/sidharth/Documents/cypher/docker-compose.yml):
-- **`cypher-app`**: Multi-stage React/Vite build served by Nginx, proxying `/api/` to `cypher-api` with SSE buffering disabled.
-- **`cypher-api`**: Compiled Node.js/Express backend running as non-root `node`, with embedded SQLite persisted in the `cypher_data` volume (`/data/cypher.db`), accessing host Ollama via `host.docker.internal:11434` and SearXNG via the `searxng_default` network.
+Cypher manages all three services together on the `cypher-net` bridge network via [`docker-compose.yml`](file:///home/sidharth/Documents/cypher/docker-compose.yml):
+
+- **`cypher-app`** ([`Dockerfile.frontend`](file:///home/sidharth/Documents/cypher/Dockerfile.frontend)): Multi-stage React/Vite build served by `nginx:1.27-alpine` on `127.0.0.1:3000`, proxying `/api/` to `cypher-api:3001` with dynamic Docker DNS resolution (`127.0.0.11`, `valid=10s`) and SSE buffering disabled.
+- **`cypher-api`** ([`Dockerfile.backend`](file:///home/sidharth/Documents/cypher/Dockerfile.backend)): Compiled Node.js 22 / Express backend running as non-root `node`, persisting embedded SQLite in the `cypher_data` volume (`/data/cypher.db`), connecting to host Ollama (`http://host.docker.internal:11434` via `host-gateway`) and internal SearXNG (`http://searxng:8080`).
+- **`searxng`** (`localmind-searxng`): `searxng/searxng:latest` bound locally to `127.0.0.1:8080`, preserving `/home/sidharth/localmind/searxng/config:/etc/searxng:rw`, the external cache volume at `/var/cache/searxng`, and a `/healthz` health check.
+
+#### Start the full stack
 
 ```bash
-cp .env.example .env
-docker compose up -d --build
+cd /home/sidharth/Documents/cypher
+cp -n .env.example .env
+sudo docker compose up -d --build
 ```
 
 Open `http://127.0.0.1:3000`.
+
+#### Manage, verify, and update
+
+```bash
+# Check container status and health
+sudo docker compose ps
+
+# Follow logs across all three services
+sudo docker compose logs -f
+
+# Verify frontend proxy, API, Ollama, SearXNG, and SQLite health
+curl -s http://localhost:3000/api/health
+
+# Rebuild and recreate after code changes (preserves cypher_data and searxng_cache)
+sudo docker compose up -d --build --force-recreate
+
+# Stop all three services without removing volumes (never use -v if preserving data)
+sudo docker compose down
+```
 
 ---
 

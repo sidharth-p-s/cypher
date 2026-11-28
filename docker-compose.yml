@@ -1,4 +1,25 @@
 services:
+  searxng:
+    image: searxng/searxng:latest
+    container_name: localmind-searxng
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - /home/sidharth/localmind/searxng/config:/etc/searxng:rw
+      - searxng_cache:/var/cache/searxng
+    environment:
+      - SEARXNG_BASE_URL=http://localhost:8080/
+    mem_limit: 512m
+    networks:
+      - cypher-net
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
   cypher-api:
     build:
       context: .
@@ -11,14 +32,16 @@ services:
       - HOST=0.0.0.0
       - DATABASE_PATH=${DATABASE_PATH:-/data/cypher.db}
       - OLLAMA_BASE_URL=${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
-      - SEARXNG_BASE_URL=${SEARXNG_BASE_URL:-http://localmind-searxng:8080}
+      - SEARXNG_BASE_URL=${SEARXNG_BASE_URL:-http://searxng:8080}
     extra_hosts:
       - "host.docker.internal:host-gateway"
     volumes:
       - cypher_data:/data
+    depends_on:
+      searxng:
+        condition: service_healthy
     networks:
       - cypher-net
-      - searxng_default
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3001/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
       interval: 30s
@@ -49,10 +72,11 @@ services:
 volumes:
   cypher_data:
     name: cypher_data
+  searxng_cache:
+    external: true
+    name: ac00ebe2f80a398f87750d90afe345907301a7e8ddf8455c0cd25bbfb3d44a44
 
 networks:
   cypher-net:
     name: cypher-net
     driver: bridge
-  searxng_default:
-    external: true
