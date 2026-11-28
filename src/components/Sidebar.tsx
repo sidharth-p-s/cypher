@@ -1,5 +1,5 @@
 import React from 'react';
-import { Plus, MessageSquare, Trash2, PanelLeftClose, PanelLeft, Bot } from 'lucide-react';
+import { Plus, MessageSquare, Trash2, PanelLeftClose, PanelLeft, Bot, Pin } from 'lucide-react';
 import { ChatSession } from '../types/chat';
 
 interface SidebarProps {
@@ -10,6 +10,7 @@ interface SidebarProps {
   onSelectSession: (id: string) => void;
   onNewSession: () => void;
   onDeleteSession: (id: string, e: React.MouseEvent) => void;
+  onTogglePinSession: (id: string, e: React.MouseEvent) => void;
   modelName: string;
 }
 
@@ -21,6 +22,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onSelectSession,
   onNewSession,
   onDeleteSession,
+  onTogglePinSession,
   modelName,
 }) => {
   if (!isOpen) {
@@ -109,13 +111,27 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   </div>
                 </div>
 
-                <button
-                  onClick={(e) => onDeleteSession(session.id, e)}
-                  className="opacity-0 group-hover:opacity-100 p-1 text-zinc-500 hover:text-red-400 rounded transition"
-                  title="Delete chat"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                </button>
+                <div className="flex items-center space-x-1 flex-shrink-0">
+                  <button
+                    onClick={(e) => onTogglePinSession(session.id, e)}
+                    className={`p-1 rounded transition ${
+                      session.isPinned
+                        ? 'opacity-90 hover:opacity-100 text-amber-400 hover:text-amber-300'
+                        : 'opacity-0 group-hover:opacity-100 text-zinc-500 hover:text-zinc-200'
+                    }`}
+                    title={session.isPinned ? 'Unpin chat' : 'Pin chat'}
+                  >
+                    <Pin className={`w-3.5 h-3.5 ${session.isPinned ? 'fill-amber-400/20' : ''}`} />
+                  </button>
+
+                  <button
+                    onClick={(e) => onDeleteSession(session.id, e)}
+                    className="opacity-0 group-hover:opacity-100 p-1 text-zinc-500 hover:text-red-400 rounded transition"
+                    title="Delete chat"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
               </div>
             );
           })

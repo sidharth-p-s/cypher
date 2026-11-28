@@ -36,6 +36,7 @@ export interface ChatSession {
   id: string;
   title: string;
   messages: Message[];
+  isPinned?: boolean;
   createdAt: number;
   updatedAt: number;
 }

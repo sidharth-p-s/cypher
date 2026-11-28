@@ -1,14 +1,12 @@
-# Cypher - Modern Local AI Interface
+# Cypher - Local AI Interface
 
-A sleek, precision dark-themed chat interface built for local LLMs running via **Ollama**, specifically configured for **Qwen 3.5 9B** with deep **Think Mode** support and an **intelligent Web Search & Content Extraction pipeline** powered by a local **SearXNG** instance.
-
-Designed with a high-end, distraction-free aesthetic (neutral graphite, deep obsidian, clean typography) — strictly avoiding generic cliché AI gradients.
+A local AI chat application built for **Ollama** (configured for **Qwen 3.5 9B**) with **Think Mode** reasoning, persistent **SQLite** conversation storage, and a multi-stage **Web Search & Content Extraction** pipeline powered by **SearXNG**.
 
 ---
 
 ## Architecture & Workflow
 
-Cypher combines local model inference with private, privacy-respecting metasearch and deterministic webpage extraction. When Web Search is enabled, queries pass through a multi-stage pipeline designed around Qwen's context budget before generating an answer with verified citations.
+Cypher combines local model inference with privacy-respecting metasearch, deterministic webpage extraction, and embedded SQLite persistence. When Web Search is enabled, queries pass through a multi-stage pipeline designed around Qwen's context budget before generating an answer with verified citations.
 
 ```mermaid
 flowchart TD
@@ -44,53 +42,54 @@ flowchart TD
 ## Key Features
 
 ### 1. Local AI Integration
-- **Ollama Integration**: Communicates directly with the local Ollama daemon (`/api/chat`, `/api/tags`).
-- **Qwen 3.5 9B Native Support**: Tailored to leverage Qwen's instruction following and reasoning capabilities.
-- **Streaming Responses**: Token-by-token streaming with live generation metrics (tokens/sec, evaluation time, token count).
+- **Ollama Integration**: Communicates with the host Ollama daemon (`/api/chat`, `/api/tags`).
+- **Qwen 3.5 9B Support**: Configured to leverage Qwen's instruction following and reasoning capabilities.
+- **Streaming Responses**: Token-by-token SSE streaming with generation metrics (tokens/sec, evaluation time, token count).
 - **Think Mode (Reasoning Blocks)**:
   - Dynamic streaming and parsing of internal step-by-step reasoning tokens (`message.thinking` or `<think>...</think>`).
-  - Sleek collapsible Thought Process panel with execution timers and one-click copy.
-  - Independent toggle switches on both header and chat input.
+  - Collapsible Thought Process block with execution timers and copy support.
+  - Independent toggle switches on both the header and chat input.
 - **Model Detection & Settings**:
   - Auto-detects installed Ollama models (`qwen3.5:9b`, `qwen3.5:4b`, etc.).
-  - Sampling temperature slider (0.0 to 1.5).
-  - Custom system prompt support.
-- **Zero-Config CORS Proxy**:
-  - Vite dev server automatically proxies `/ollama-api` requests directly to `http://127.0.0.1:11434`, eliminating browser CORS issues out-of-the-box.
+  - Sampling temperature slider (`0.0` to `1.5`) and custom system prompt support.
 
-### 2. Intelligent Web Search Workflow
-- **Independent Controls**: Web Search and Think Mode operate independently or simultaneously.
+### 2. SQLite Conversation Persistence
+- **Embedded SQLite (`better-sqlite3`)**: Stores conversations, messages, generation metrics, and web search source metadata in a normalized schema (`conversations`, `messages`, `message_sources`) with WAL mode (`journal_mode = WAL`), foreign key enforcement (`ON DELETE CASCADE`), and a 5-second busy timeout.
+- **Chat Pinning**: Pin and unpin conversations in the sidebar (`is_pinned`), keeping pinned chats ordered at the top while preserving chronological sorting for unpinned chats.
+- **Streaming Discipline**: Only finalized user and assistant messages are persisted to SQLite; intermediate streaming states are not written as permanent records.
+- **Legacy Migration**: One-time idempotent migration imports existing `localStorage` sessions (`cypher_sessions` / `cypher_messages`) into SQLite without deleting legacy browser data.
+
+### 3. Intelligent Web Search Workflow
+- **Independent Controls**: Web Search and Think Mode operate independently or simultaneously. Starter cards such as *Real-time Web Search* automatically enable Web Search when clicked.
 - **Stage 1 – Date-Aware Search Heading Generation**:
   - The user query is first sent to Qwen with a dedicated query generator instruction.
-  - Automatically incorporates temporal modifiers (such as "latest" when no date is supplied, or preserves explicit years/dates).
+  - Automatically incorporates temporal modifiers (such as `"latest"` when no date is supplied, or preserves explicit years/dates).
 - **Stage 2 – SearXNG Metasearch**:
-  - Queries local SearXNG instance (`http://127.0.0.1:8080`) requesting up to 10 results across privacy-respecting search engines.
+  - Queries the local SearXNG instance requesting up to 10 results across configured search engines.
 - **Deduplication & Relevance Ranking**:
   - URL normalization strips tracking parameters (`utm_*`, `fbclid`, etc.) and removes duplicates.
   - Relevance ranking prioritizes technical documentation, GitHub repositories, developer blogs, tutorials, and working code.
   - Penalizes generic news portals, tabloid aggregators, and results matching only filler words.
   - Selects the best 5–8 results (preferring 4 high-relevance results over filling quotas).
 
-### 3. Webpage Content Extraction
-- **Full Content Retrieval**: Moves beyond search snippets by retrieving actual webpage text, headings, lists, tables, and formatted code blocks (`<pre><code>`).
-- **Mozilla Readability & LinkeDOM**: Lightweight, memory-efficient DOM parsing in Node.js without the overhead of headless browsers or Python scrapers.
+### 4. Webpage Content Extraction
+- **Full Content Retrieval**: Retrieves actual webpage text, headings, lists, tables, and formatted code blocks (`<pre><code>`).
+- **Mozilla Readability & LinkeDOM**: Lightweight DOM parsing in Node.js without headless browsers or Python scrapers.
 - **Specialized Handling**:
-  - **GitHub Repositories**: Directly extracts raw README markdown (`raw.githubusercontent.com`), preserving installation steps (`pip install`, `npm i`) and usage examples.
+  - **GitHub Repositories**: Extracts raw README markdown (`raw.githubusercontent.com`), preserving installation steps and usage examples.
   - **Documentation & Tutorials**: Preserves function signatures, parameter tables, and implementation steps.
 - **Deterministic Programmatic Scoring**:
-  - Scores sections based on keyword density, presence of code, API definitions, and dates without making additional expensive LLM calls.
-  - Enforces per-page (6,000 characters) and total content budgets (6,000 characters total across up to 5 sources) to fit Qwen's 4096-token context window.
+  - Scores sections based on keyword density, presence of code, API definitions, and dates without additional LLM calls.
+  - Enforces per-page (`6,000` characters) and total content budgets (`6,000` characters total across up to 5 sources) to fit Qwen's context window.
 
-### 4. AI Answer Generation & Genuine Citations
-- **Stage 3 Synthesis**:
-  - Qwen receives the original user question, generated search heading, excerpts, extracted webpage content, and source identifiers (`[S1]`, `[S2]`).
-  - Instructed to analyze retrieved information rather than blindly copying code or inventing facts.
-- **Genuine Source Attribution**:
-  - Source identifiers in generated markdown (`[S1]`, `[S2]`) automatically resolve to genuine SearXNG URLs.
-  - Source cards display original title, domain, engine, published date, and extraction status badges (`Extracted`, `Unavailable`, `Failed`).
+### 5. AI Answer Generation & Citations
+- **Stage 3 Synthesis**: Qwen receives the original user question, generated search heading, excerpts, extracted webpage content, and source identifiers (`[S1]`, `[S2]`).
+- **Source Attribution**:
+  - Source identifiers in generated markdown (`[S1]`, `[S2]`) resolve to genuine SearXNG URLs.
+  - Source cards display title, domain, engine, published date, and extraction status (`Extracted`, `Unavailable`, `Failed`).
 
-### 5. Security & Performance
-- **SSRF Protection**: Outbound requests are strictly guarded against Server-Side Request Forgery:
+### 6. Security & Performance
+- **SSRF Protection**: Outbound extraction requests are guarded against Server-Side Request Forgery:
   - Only HTTP and HTTPS protocols allowed.
   - Rejects `localhost`, `.local`, `.internal`, and embedded URL credentials (`user:pass@`).
   - DNS resolution validation before connection: blocks loopback (`127.0.0.0/8`, `::1`), private networks (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`), link-local (`169.254.0.0/16`), CGNAT, and reserved IP ranges.
@@ -105,7 +104,7 @@ flowchart TD
 
 ## Configuration
 
-Resource limits and search extraction behavior are centrally configured in [`server/searchConfig.ts`](file:///home/sidharth/Documents/cypher/server/searchConfig.ts):
+Resource limits and search extraction behavior are configured in [`server/searchConfig.ts`](file:///home/sidharth/Documents/cypher/server/searchConfig.ts):
 
 | Setting | Default | Description |
 | :--- | :--- | :--- |
@@ -119,10 +118,16 @@ Resource limits and search extraction behavior are centrally configured in [`ser
 | `totalExtractedContentBudgetChars` | `6000` | Global extracted content character budget |
 | `maxRedirectHops` | `3` | Maximum HTTP redirect hops permitted with SSRF re-check |
 
-Environment variables (optional):
-- `PORT`: Backend server port (default: `3001`).
-- `OLLAMA_URL`: Ollama endpoint (default: `http://127.0.0.1:11434`).
-- `SEARXNG_URL`: SearXNG instance URL (default: `http://127.0.0.1:8080`).
+### Environment Variables
+
+| Variable | Native Dev (`.env.development`) | Docker Production (`docker-compose.yml`) | Description |
+| :--- | :--- | :--- | :--- |
+| `PORT` | `3001` | `3001` | Express API listening port |
+| `HOST` | `127.0.0.1` | `0.0.0.0` | Express bind address |
+| `CYPHER_PORT` | `5173` (Vite) | `3000` (Nginx on `127.0.0.1`) | Frontend host port |
+| `DATABASE_PATH` | `/home/sidharth/localmind/database/cypher.db` | `/data/cypher.db` | SQLite database file path |
+| `OLLAMA_BASE_URL` | `http://172.17.0.1:11434` | `http://host.docker.internal:11434` | Host Ollama API endpoint |
+| `SEARXNG_BASE_URL` | `http://127.0.0.1:8080` | `http://localmind-searxng:8080` | SearXNG API endpoint |
 
 ---
 
@@ -131,45 +136,45 @@ Environment variables (optional):
 ### 1. Prerequisites
 
 1. **Ollama & Qwen 3.5 9B**:
-   Ensure Ollama is running and has `qwen3.5:9b` downloaded:
+   Ensure Ollama is running natively on the host with `qwen3.5:9b` available:
    ```bash
    ollama pull qwen3.5:9b
-   ollama serve
    ```
-
 2. **SearXNG (Docker)**:
-   Ensure SearXNG is running locally with JSON format enabled (`http://127.0.0.1:8080`):
-   ```bash
-   docker run -d -p 8080:8080 -v /path/to/searxng:/etc/searxng searxng/searxng
-   ```
+   Ensure the `localmind-searxng` container is running with JSON format enabled (exposed on `127.0.0.1:8080` and attached to the `searxng_default` Docker network).
 
-### 2. Installation
+### 2. Native Development
 
-Clone the repository and install dependencies:
+Install dependencies and launch both the Express backend (with `.env.development`) and Vite frontend concurrently:
 
 ```bash
 cd cypher
 npm install
-```
-
-### 3. Run Cypher
-
-Launch both the Express backend and Vite frontend concurrently:
-
-```bash
 npm run dev
 ```
 
-Open your browser at:
+Open `http://localhost:5173`.
+
+### 3. Docker Compose Deployment (Production)
+
+Cypher runs as two containers via [`docker-compose.yml`](file:///home/sidharth/Documents/cypher/docker-compose.yml):
+- **`cypher-app`**: Multi-stage React/Vite build served by Nginx, proxying `/api/` to `cypher-api` with SSE buffering disabled.
+- **`cypher-api`**: Compiled Node.js/Express backend running as non-root `node`, with embedded SQLite persisted in the `cypher_data` volume (`/data/cypher.db`), accessing host Ollama via `host.docker.internal:11434` and SearXNG via the `searxng_default` network.
+
+```bash
+cp .env.example .env
+docker compose up -d --build
 ```
-http://localhost:5173
-```
+
+Open `http://127.0.0.1:3000`.
 
 ---
 
 ## Tech Stack
 
 - **Frontend**: React 18, TypeScript, Vite, Tailwind CSS, Lucide Icons, KaTeX (`rehype-katex`, `remark-math`, `remark-gfm`).
-- **Backend**: Express 5, TypeScript (`tsx`), Server-Sent Events (SSE).
+- **Backend**: Node.js 22, Express 5, TypeScript, Server-Sent Events (SSE).
+- **Database**: Embedded SQLite (`better-sqlite3`, WAL mode).
 - **Search & Extraction**: SearXNG, `@mozilla/readability`, `linkedom`.
 - **Inference Engine**: Ollama REST API (`qwen3.5:9b`).
+- **Deployment**: Docker, Docker Compose, Nginx.

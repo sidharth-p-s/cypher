@@ -8,14 +8,20 @@ import { ChatRequestPayload } from './types';
 import { dbService } from './db';
 
 const app = express();
-const PORT = process.env.PORT || 3001;
+const PORT = Number(process.env.PORT) || 3001;
+const HOST = process.env.HOST || '127.0.0.1';
 
 app.use(cors());
 app.use(express.json({ limit: '10mb' }));
 
+const OLLAMA_BASE_URL =
+  process.env.OLLAMA_BASE_URL || process.env.OLLAMA_URL || 'http://127.0.0.1:11434';
+const SEARXNG_BASE_URL =
+  process.env.SEARXNG_BASE_URL || process.env.SEARXNG_URL || 'http://127.0.0.1:8080';
+
 // Initialize backend service instances
-const ollamaClient = new OllamaClient(process.env.OLLAMA_URL || 'http://127.0.0.1:11434');
-const searxngClient = new SearXNGClient(process.env.SEARXNG_URL || 'http://127.0.0.1:8080');
+const ollamaClient = new OllamaClient(OLLAMA_BASE_URL);
+const searxngClient = new SearXNGClient(SEARXNG_BASE_URL);
 const searchOrchestrator = new SearchOrchestrator(ollamaClient, searxngClient);
 
 /**
@@ -32,11 +38,11 @@ app.get('/api/health', async (_req, res) => {
     services: {
       ollama: {
         online: ollamaOk,
-        url: 'http://127.0.0.1:11434',
+        url: OLLAMA_BASE_URL,
       },
       searxng: {
         online: searxngOk,
-        url: 'http://127.0.0.1:8080',
+        url: SEARXNG_BASE_URL,
       },
       database: {
         online: true,
@@ -82,10 +88,11 @@ app.get('/api/conversations/:id', (req, res) => {
 // Create a conversation
 app.post('/api/conversations', (req, res) => {
   try {
-    const { id, title = 'New Conversation', createdAt, updatedAt } = req.body || {};
+    const { id, title = 'New Conversation', isPinned = false, createdAt, updatedAt } = req.body || {};
     const conversation = dbService.createConversation({
       id,
       title,
+      isPinned: Boolean(isPinned),
       createdAt,
       updatedAt,
     });
@@ -96,16 +103,22 @@ app.post('/api/conversations', (req, res) => {
   }
 });
 
-// Update conversation metadata (e.g. title)
+// Update conversation metadata (e.g. title, isPinned)
 app.patch('/api/conversations/:id', (req, res) => {
   try {
     const { id } = req.params;
-    const { title, updatedAt } = req.body || {};
-    if (title === undefined && updatedAt === undefined) {
-      return res.status(400).json({ error: 'At least one field (title, updatedAt) must be provided' });
+    const { title, isPinned, updatedAt } = req.body || {};
+    if (title === undefined && isPinned === undefined && updatedAt === undefined) {
+      return res.status(400).json({
+        error: 'At least one field (title, isPinned, updatedAt) must be provided',
+      });
     }
 
-    const updated = dbService.updateConversation(id, { title, updatedAt });
+    const updated = dbService.updateConversation(id, {
+      title,
+      isPinned: isPinned !== undefined ? Boolean(isPinned) : undefined,
+      updatedAt,
+    });
     if (!updated) {
       return res.status(404).json({ error: 'Conversation not found' });
     }
@@ -324,6 +337,6 @@ app.post('/api/chat', async (req, res) => {
   }
 });
 
-app.listen(PORT, '127.0.0.1', () => {
-  console.log(`[Cypher Server] Express backend running on http://127.0.0.1:${PORT}`);
+app.listen(PORT, HOST, () => {
+  console.log(`[Cypher Server] Express backend running on http://${HOST}:${PORT}`);
 });

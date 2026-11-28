@@ -1,9 +1,10 @@
+
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { Header } from './components/Header';
 import { Sidebar } from './components/Sidebar';
 import { ChatMessage } from './components/ChatMessage';
 import { ChatInput } from './components/ChatInput';
-import { EmptyState } from './components/EmptyState';
+import { EmptyState, PromptSelectionOptions } from './components/EmptyState';
 import { SettingsModal } from './components/SettingsModal';
 import { Message, AppSettings, OllamaModelTag, ChatSession } from './types/chat';
 import { OllamaService, StreamUpdate } from './services/ollama';
@@ -16,6 +17,14 @@ const DEFAULT_SETTINGS: AppSettings = {
   systemPrompt: '',
   temperature: 0.7,
   ollamaBaseUrl: '/api',
+};
+
+const sortSessions = (list: ChatSession[]): ChatSession[] => {
+  return [...list].sort((a, b) => {
+    const pinDiff = (b.isPinned ? 1 : 0) - (a.isPinned ? 1 : 0);
+    if (pinDiff !== 0) return pinDiff;
+    return (b.updatedAt || b.createdAt) - (a.updatedAt || a.createdAt);
+  });
 };
 
 export const App: React.FC = () => {
@@ -277,6 +286,28 @@ export const App: React.FC = () => {
     }
   };
 
+  // Toggle pin state for a session
+  const handleTogglePinSession = async (id: string, e: React.MouseEvent) => {
+    e.stopPropagation();
+    const target = sessions.find((s) => s.id === id);
+    if (!target) return;
+
+    const nextPinned = !target.isPinned;
+
+    // Optimistically update and re-sort
+    setSessions((prev) =>
+      sortSessions(prev.map((s) => (s.id === id ? { ...s, isPinned: nextPinned } : s)))
+    );
+
+    const updated = await ConversationService.updateConversation(id, { isPinned: nextPinned });
+    if (!updated) {
+      // Revert if backend update failed
+      setSessions((prev) =>
+        sortSessions(prev.map((s) => (s.id === id ? { ...s, isPinned: target.isPinned } : s)))
+      );
+    }
+  };
+
   // Clear messages in current session
   const handleClearChat = async () => {
     if (isStreaming) {
@@ -296,8 +327,22 @@ export const App: React.FC = () => {
   };
 
   // Send message
-  const handleSendMessage = async (text: string) => {
+  const handleSendMessage = async (text: string, options?: PromptSelectionOptions) => {
     if (!text.trim() || isStreaming) return;
+
+    const effectiveSettings: AppSettings = {
+      ...settings,
+      ...(options?.enableWebSearch !== undefined ? { enableWebSearch: options.enableWebSearch } : {}),
+      ...(options?.enableThinking !== undefined ? { enableThinking: options.enableThinking } : {}),
+    };
+
+    if (
+      options &&
+      ((options.enableWebSearch !== undefined && options.enableWebSearch !== settings.enableWebSearch) ||
+        (options.enableThinking !== undefined && options.enableThinking !== settings.enableThinking))
+    ) {
+      setSettings(effectiveSettings);
+    }
 
     // Determine target session ID
     let targetSessionId = activeSessionId;
@@ -320,9 +365,9 @@ export const App: React.FC = () => {
       role: 'assistant',
       content: '',
       thinking: '',
-      searchStatus: settings.enableWebSearch ? 'Checking if web search is needed...' : undefined,
+      searchStatus: effectiveSettings.enableWebSearch ? 'Checking if web search is needed...' : undefined,
       isStreaming: true,
-      isThinkingActive: settings.enableThinking,
+      isThinkingActive: effectiveSettings.enableThinking,
       timestamp: Date.now(),
     };
 
@@ -339,10 +384,13 @@ export const App: React.FC = () => {
         id: targetSessionId!,
         title: sessionTitle,
         messages: [],
+        isPinned: false,
         createdAt: Date.now(),
         updatedAt: Date.now(),
       };
-      setSessions((prev) => [newSession, ...prev.filter((s) => s.id !== targetSessionId)]);
+      setSessions((prev) =>
+        sortSessions([newSession, ...prev.filter((s) => s.id !== targetSessionId)])
+      );
       setActiveSessionId(targetSessionId);
       localStorage.setItem('cypher_active_session', targetSessionId!);
 
@@ -391,9 +439,9 @@ export const App: React.FC = () => {
         }));
 
       await OllamaService.streamChat({
-        baseUrl: settings.ollamaBaseUrl,
+        baseUrl: effectiveSettings.ollamaBaseUrl,
         messages: apiMessages,
-        settings,
+        settings: effectiveSettings,
         signal: abortController.signal,
         onUpdate: (update: StreamUpdate) => {
           setMessages((prev) => {
@@ -430,12 +478,12 @@ export const App: React.FC = () => {
                 }).catch((err) => console.error('Failed to save assistant message to SQLite:', err));
               }
 
-              // Update session updatedAt and move to top
+              // Update session updatedAt and re-sort (pinned stay at top)
               setSessions((all) => {
                 const existing = all.find((s) => s.id === targetSessionId);
                 if (!existing) return all;
                 const updatedSession = { ...existing, updatedAt: Date.now() };
-                return [updatedSession, ...all.filter((s) => s.id !== targetSessionId)];
+                return sortSessions([updatedSession, ...all.filter((s) => s.id !== targetSessionId)]);
               });
             }
 
@@ -521,6 +569,7 @@ export const App: React.FC = () => {
         onSelectSession={handleSelectSession}
         onNewSession={handleNewSession}
         onDeleteSession={handleDeleteSession}
+        onTogglePinSession={handleTogglePinSession}
         modelName={settings.model}
       />
 

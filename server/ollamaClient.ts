@@ -3,7 +3,11 @@ import { ChatMessagePayload, SearchDecision } from './types';
 export class OllamaClient {
   private baseUrl: string;
 
-  constructor(baseUrl: string = process.env.OLLAMA_URL || 'http://127.0.0.1:11434') {
+  constructor(
+    baseUrl: string = process.env.OLLAMA_BASE_URL ||
+      process.env.OLLAMA_URL ||
+      'http://127.0.0.1:11434'
+  ) {
     this.baseUrl = baseUrl.replace(/\/+$/, '');
   }
 

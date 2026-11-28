@@ -16,6 +16,7 @@ export class ConversationService {
       return (data.conversations || []).map((c: any) => ({
         id: c.id,
         title: c.title,
+        isPinned: Boolean(c.isPinned),
         createdAt: c.createdAt,
         updatedAt: c.updatedAt,
         messages: [],
@@ -43,6 +44,7 @@ export class ConversationService {
       return {
         id: c.id,
         title: c.title,
+        isPinned: Boolean(c.isPinned),
         createdAt: c.createdAt,
         updatedAt: c.updatedAt,
         messages: c.messages || [],
@@ -59,6 +61,7 @@ export class ConversationService {
   static async createConversation(payload: {
     id?: string;
     title: string;
+    isPinned?: boolean;
     createdAt?: number;
     updatedAt?: number;
   }): Promise<ChatSession | null> {
@@ -80,11 +83,11 @@ export class ConversationService {
   }
 
   /**
-   * Update conversation metadata (e.g. title)
+   * Update conversation metadata (e.g. title, isPinned)
    */
   static async updateConversation(
     id: string,
-    updates: { title?: string; updatedAt?: number }
+    updates: { title?: string; isPinned?: boolean; updatedAt?: number }
   ): Promise<ChatSession | null> {
     try {
       const res = await fetch(`${this.baseUrl}/conversations/${encodeURIComponent(id)}`, {

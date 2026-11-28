@@ -9,8 +9,15 @@ lerna-debug.log*
 
 node_modules
 dist
+dist-server
 dist-ssr
 *.local
+.env
+.env.*
+!.env.example
+*.db
+*.db-wal
+*.db-shm
 
 # Editor directories and files
 .vscode/*

@@ -1,11 +1,16 @@
 import React from 'react';
 import { Cpu, ArrowRight, Brain, Globe } from 'lucide-react';
 
+export interface PromptSelectionOptions {
+  enableWebSearch?: boolean;
+  enableThinking?: boolean;
+}
+
 interface EmptyStateProps {
   modelName: string;
   enableThinking: boolean;
   enableWebSearch?: boolean;
-  onSelectPrompt: (prompt: string) => void;
+  onSelectPrompt: (prompt: string, options?: PromptSelectionOptions) => void;
   isOnline: boolean;
 }
 
@@ -16,18 +21,26 @@ export const EmptyState: React.FC<EmptyStateProps> = ({
   onSelectPrompt,
   isOnline,
 }) => {
-  const suggestions = [
+  const suggestions: Array<{
+    title: string;
+    desc: string;
+    prompt: string;
+    badge: string;
+    options?: PromptSelectionOptions;
+  }> = [
     {
       title: 'Real-time Web Search',
       desc: 'Retrieve current events, latest documentation, or recent facts.',
       prompt: 'What are the latest developments in AI and open-source models this week?',
       badge: 'Live Search',
+      options: { enableWebSearch: true },
     },
     {
       title: 'Deep Logical Reasoning',
       desc: 'Verify if a string of brackets is valid and explain time complexity.',
       prompt: 'Write an optimal TypeScript function to validate matching brackets (), [], {} with O(n) time and O(n) space. Walk through your invariant proof in thinking mode.',
       badge: 'Reasoning',
+      options: { enableThinking: true },
     },
     {
       title: 'System Architecture',
@@ -102,7 +115,7 @@ export const EmptyState: React.FC<EmptyStateProps> = ({
         {suggestions.map((item, idx) => (
           <button
             key={idx}
-            onClick={() => onSelectPrompt(item.prompt)}
+            onClick={() => onSelectPrompt(item.prompt, item.options)}
             className="p-3.5 rounded-xl bg-surface-100 hover:bg-surface-50 border border-border hover:border-zinc-700/80 transition-all group flex flex-col justify-between text-left"
           >
             <div>

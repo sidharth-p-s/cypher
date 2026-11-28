@@ -3,7 +3,11 @@ import { ProcessedSearchResult, RawSearchResult, SearchProcessingMetrics, Source
 export class SearXNGClient {
   private baseUrl: string;
 
-  constructor(baseUrl: string = process.env.SEARXNG_URL || 'http://127.0.0.1:8080') {
+  constructor(
+    baseUrl: string = process.env.SEARXNG_BASE_URL ||
+      process.env.SEARXNG_URL ||
+      'http://127.0.0.1:8080'
+  ) {
     this.baseUrl = baseUrl.replace(/\/+$/, '');
   }
 

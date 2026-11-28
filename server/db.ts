@@ -6,6 +6,7 @@ import { ChatSession, Message, SourceReference } from '../src/types/chat';
 export interface DBConversation {
   id: string;
   title: string;
+  isPinned?: boolean;
   createdAt: number;
   updatedAt: number;
   messages?: Message[];
@@ -47,6 +48,7 @@ export class DatabaseService {
       CREATE TABLE IF NOT EXISTS conversations (
         id TEXT PRIMARY KEY,
         title TEXT,
+        is_pinned INTEGER NOT NULL DEFAULT 0,
         created_at INTEGER,
         updated_at INTEGER
       );
@@ -80,6 +82,18 @@ export class DatabaseService {
       CREATE INDEX IF NOT EXISTS idx_message_sources_message ON message_sources(message_id);
       CREATE INDEX IF NOT EXISTS idx_conversations_updated ON conversations(updated_at DESC);
     `);
+
+    // Migrate existing conversations table if is_pinned column does not exist yet
+    const convColumns = this.db
+      .prepare(`PRAGMA table_info(conversations)`)
+      .all() as Array<{ name: string }>;
+    if (!convColumns.some((col) => col.name === 'is_pinned')) {
+      this.db.exec(`ALTER TABLE conversations ADD COLUMN is_pinned INTEGER NOT NULL DEFAULT 0`);
+    }
+
+    this.db.exec(
+      `CREATE INDEX IF NOT EXISTS idx_conversations_pinned_updated ON conversations(is_pinned DESC, updated_at DESC)`
+    );
   }
 
   // --- Conversations Operations ---
@@ -89,12 +103,17 @@ export class DatabaseService {
       SELECT 
         id, 
         title, 
+        is_pinned AS isPinned,
         created_at AS createdAt, 
         updated_at AS updatedAt 
       FROM conversations 
-      ORDER BY updated_at DESC
+      ORDER BY is_pinned DESC, updated_at DESC
     `);
-    return stmt.all() as DBConversation[];
+    const rows = stmt.all() as Array<Omit<DBConversation, 'isPinned'> & { isPinned: number }>;
+    return rows.map((row) => ({
+      ...row,
+      isPinned: Boolean(row.isPinned),
+    }));
   }
 
   getConversation(id: string): DBConversation | null {
@@ -102,13 +121,21 @@ export class DatabaseService {
       SELECT 
         id, 
         title, 
+        is_pinned AS isPinned,
         created_at AS createdAt, 
         updated_at AS updatedAt 
       FROM conversations 
       WHERE id = ?
     `);
-    const conv = convStmt.get(id) as DBConversation | undefined;
-    if (!conv) return null;
+    const row = convStmt.get(id) as
+      | (Omit<DBConversation, 'isPinned'> & { isPinned: number })
+      | undefined;
+    if (!row) return null;
+
+    const conv: DBConversation = {
+      ...row,
+      isPinned: Boolean(row.isPinned),
+    };
 
     const msgStmt = this.db.prepare(`
       SELECT 
@@ -204,11 +231,13 @@ export class DatabaseService {
   createConversation({
     id,
     title,
+    isPinned = false,
     createdAt,
     updatedAt,
   }: {
     id?: string;
     title: string;
+    isPinned?: boolean;
     createdAt?: number;
     updatedAt?: number;
   }): DBConversation {
@@ -216,16 +245,18 @@ export class DatabaseService {
     const now = Date.now();
     const created = createdAt || now;
     const updated = updatedAt || now;
+    const pinnedInt = isPinned ? 1 : 0;
 
     const stmt = this.db.prepare(`
-      INSERT INTO conversations (id, title, created_at, updated_at) 
-      VALUES (?, ?, ?, ?)
+      INSERT INTO conversations (id, title, is_pinned, created_at, updated_at) 
+      VALUES (?, ?, ?, ?, ?)
     `);
-    stmt.run(convId, title, created, updated);
+    stmt.run(convId, title, pinnedInt, created, updated);
 
     return {
       id: convId,
       title,
+      isPinned: Boolean(pinnedInt),
       createdAt: created,
       updatedAt: updated,
       messages: [],
@@ -234,24 +265,31 @@ export class DatabaseService {
 
   updateConversation(
     id: string,
-    updates: { title?: string; updatedAt?: number }
+    updates: { title?: string; isPinned?: boolean; updatedAt?: number }
   ): DBConversation | null {
     const existing = this.getConversation(id);
     if (!existing) return null;
 
     const newTitle = updates.title !== undefined ? updates.title : existing.title;
-    const newUpdated = updates.updatedAt !== undefined ? updates.updatedAt : Date.now();
+    const newPinned = updates.isPinned !== undefined ? Boolean(updates.isPinned) : Boolean(existing.isPinned);
+    const newUpdated =
+      updates.updatedAt !== undefined
+        ? updates.updatedAt
+        : updates.title !== undefined
+          ? Date.now()
+          : existing.updatedAt;
 
     const stmt = this.db.prepare(`
       UPDATE conversations 
-      SET title = ?, updated_at = ? 
+      SET title = ?, is_pinned = ?, updated_at = ? 
       WHERE id = ?
     `);
-    stmt.run(newTitle, newUpdated, id);
+    stmt.run(newTitle, newPinned ? 1 : 0, newUpdated, id);
 
     return {
       ...existing,
       title: newTitle,
+      isPinned: newPinned,
       updatedAt: newUpdated,
     };
   }
