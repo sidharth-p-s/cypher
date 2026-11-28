@@ -125,7 +125,7 @@ Resource limits and search extraction behavior are configured in [`server/search
 | `PORT` | `3001` | `3001` | Express API listening port |
 | `HOST` | `127.0.0.1` | `0.0.0.0` (container-internal) | Express bind address |
 | `CYPHER_PORT` | `5173` (Vite dev server) | `3000` (Nginx on `127.0.0.1`) | Host port serving the frontend |
-| `DATABASE_PATH` | `/home/sidharth/localmind/database/cypher.db` *(host path)* | `/data/cypher.db` *(in `cypher_data` volume)* | SQLite database file path |
+| `DATABASE_PATH` | `/home/$USER/localmind/database/cypher.db` *(host path)* | `/data/cypher.db` *(in `cypher_data` volume)* | SQLite database file path |
 | `OLLAMA_BASE_URL` | `http://172.17.0.1:11434` *(host Docker bridge IP)* | `http://host.docker.internal:11434` | Host Ollama API endpoint |
 | `SEARXNG_BASE_URL` | `http://127.0.0.1:8080` | `http://searxng:8080` | SearXNG API endpoint |
 
