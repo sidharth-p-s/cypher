@@ -250,8 +250,16 @@ export class DatabaseService {
     const stmt = this.db.prepare(`
       INSERT INTO conversations (id, title, is_pinned, created_at, updated_at) 
       VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO NOTHING
     `);
-    stmt.run(convId, title, pinnedInt, created, updated);
+    const info = stmt.run(convId, title, pinnedInt, created, updated);
+
+    if (info.changes === 0) {
+      const existing = this.getConversation(convId);
+      if (existing) {
+        return existing;
+      }
+    }
 
     return {
       id: convId,

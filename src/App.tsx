@@ -393,12 +393,6 @@ export const App: React.FC = () => {
       );
       setActiveSessionId(targetSessionId);
       localStorage.setItem('cypher_active_session', targetSessionId!);
-
-      // Create conversation in SQLite asynchronously
-      ConversationService.createConversation({
-        id: targetSessionId!,
-        title: sessionTitle,
-      }).catch((err) => console.error('Failed to create conversation in SQLite:', err));
     } else {
       // Update session title if it was a default placeholder
       setSessions((prev) =>
@@ -420,12 +414,26 @@ export const App: React.FC = () => {
       );
     }
 
-    // Persist user message to SQLite
-    ConversationService.saveMessage(targetSessionId!, userMessage).catch((err) =>
-      console.error('Failed to save user message to SQLite:', err)
-    );
-
     setIsStreaming(true);
+
+    // Sequentially create conversation (if new) before saving user message to avoid race conditions
+    try {
+      if (isNewSession) {
+        const created = await ConversationService.createConversation({
+          id: targetSessionId!,
+          title: sessionTitle,
+        });
+        if (!created) {
+          console.warn('Conversation creation returned null; attempting saveMessage fallback.');
+        }
+      }
+      const savedUserMsg = await ConversationService.saveMessage(targetSessionId!, userMessage);
+      if (!savedUserMsg) {
+        console.error('Failed to save user message to SQLite.');
+      }
+    } catch (err) {
+      console.error('Error persisting conversation/user message to SQLite:', err);
+    }
 
     const abortController = new AbortController();
     abortControllerRef.current = abortController;

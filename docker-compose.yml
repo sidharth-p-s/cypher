@@ -73,8 +73,6 @@ volumes:
   cypher_data:
     name: cypher_data
   searxng_cache:
-    external: true
-    name: ac00ebe2f80a398f87750d90afe345907301a7e8ddf8455c0cd25bbfb3d44a44
 
 networks:
   cypher-net:

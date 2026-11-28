@@ -146,8 +146,20 @@ export class SearXNGClient {
       }
     }
 
-    // Extract exactly up to the requested initial count (10)
-    const initialSlice = rawList.slice(0, count);
+    // Inspect up to 25 valid-URL candidates (while final selection remains capped at maxSelectedSearchResults = 8)
+    const candidateLimit = Math.max(count, 25);
+    const validCandidates = rawList.filter((item) => {
+      const rawUrl = (item.url || '').trim();
+      if (!rawUrl) return false;
+      try {
+        const parsed = new URL(rawUrl);
+        return (parsed.protocol === 'http:' || parsed.protocol === 'https:') && Boolean(parsed.hostname);
+      } catch {
+        return false;
+      }
+    });
+
+    const initialSlice = validCandidates.slice(0, candidateLimit);
 
     // Extract title, url, content, publishedDate (if available), engine (if available)
     return initialSlice.map((item) => ({
@@ -157,6 +169,54 @@ export class SearXNGClient {
       publishedDate: item.publishedDate ? String(item.publishedDate).trim() : undefined,
       engine: item.engine ? String(item.engine).trim() : undefined,
     }));
+  }
+
+  /**
+   * Build matching variants for a core keyword (preserving dotted/version tokens and singular/plural forms).
+   */
+  private getKeywordMatchForms(kw: string): { isVersion: boolean; forms: string[] } {
+    const isVersion = /^\d+(?:[._-]\d+)+$/.test(kw) || /^\d{1,4}$/.test(kw);
+    if (isVersion) {
+      const forms = [kw];
+      if (kw.includes('.')) {
+        forms.push(kw.replace(/\./g, '-'));
+        forms.push(kw.replace(/\./g, '_'));
+      }
+      return { isVersion: true, forms: Array.from(new Set(forms)) };
+    }
+
+    const forms = [kw];
+    if (kw === 'node.js') {
+      forms.push('nodejs');
+    }
+    if (kw.endsWith('ies') && kw.length > 4) {
+      forms.push(`${kw.slice(0, -3)}y`);
+    } else if (
+      kw.endsWith('s') &&
+      !kw.endsWith('ss') &&
+      !kw.endsWith('us') &&
+      !kw.endsWith('is') &&
+      !kw.endsWith('js') &&
+      kw.length > 3
+    ) {
+      forms.push(kw.slice(0, -1));
+    }
+    return { isVersion: false, forms: Array.from(new Set(forms)) };
+  }
+
+  private matchesKeywordInText(text: string, kw: string, isPath = false): boolean {
+    const { isVersion, forms } = this.getKeywordMatchForms(kw);
+    if (!isVersion) {
+      return forms.some((form) => text.includes(form));
+    }
+
+    // For version tokens (e.g. 5.1, 8.3, 22), use boundary checks to avoid false substring hits (e.g. 15.10 or 2022)
+    return forms.some((form) => {
+      if (!isPath && form !== kw) return false;
+      const escaped = form.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const regex = new RegExp(`(?:^|[^a-z0-9])${escaped}(?:[^a-z0-9]|$)`, 'i');
+      return regex.test(text);
+    });
   }
 
   /**
@@ -198,11 +258,11 @@ export class SearXNGClient {
     ]);
 
     // Extract core subject keywords from BOTH the original query and generated heading
+    // Preserve dotted/version tokens (e.g. 5.1, 8.0, 3.12, 8.3, node.js, 22)
     const combinedQueryText = `${originalUserQuery} ${searchHeading || ''}`.toLowerCase();
-    const rawTokens = combinedQueryText
-      .replace(/[^a-z0-9\s]/g, ' ')
-      .split(/\s+/)
-      .filter((t) => t.length > 1);
+    const rawTokens = (combinedQueryText.match(/[a-z0-9]+(?:[._-][a-z0-9]+)*/g) || []).filter(
+      (t) => t.length > 1
+    );
 
     const coreKeywords = Array.from(new Set(rawTokens.filter((t) => !stopwordsAndModifiers.has(t))));
 
@@ -246,6 +306,7 @@ export class SearXNGClient {
     }
 
     const scoredCandidates: ScoredCandidate[] = [];
+    const fallbackCandidates: ScoredCandidate[] = [];
 
     for (const item of rawResults) {
       // 1. Remove empty or unusable results
@@ -257,6 +318,10 @@ export class SearXNGClient {
       let parsedUrl: URL;
       try {
         parsedUrl = new URL(item.url);
+        if ((parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') || !parsedUrl.hostname) {
+          rejectedIrrelevant++;
+          continue;
+        }
       } catch {
         rejectedIrrelevant++;
         continue; // Unusable / invalid URL
@@ -284,15 +349,15 @@ export class SearXNGClient {
 
       for (const kw of coreKeywords) {
         let matched = false;
-        if (titleLower.includes(kw)) {
+        if (this.matchesKeywordInText(titleLower, kw)) {
           score += 4;
           matched = true;
         }
-        if (pathname.includes(kw)) {
+        if (this.matchesKeywordInText(pathname, kw, true)) {
           score += 3;
           matched = true;
         }
-        if (contentLower.includes(kw)) {
+        if (this.matchesKeywordInText(contentLower, kw)) {
           score += 2;
           matched = true;
         }
@@ -349,10 +414,12 @@ export class SearXNGClient {
       }
 
       // 5. Penalties for unrelated sites, generic news portals, and root landing pages
-      if (genericNewsDomains.has(domain)) {
+      const isGenericNews = genericNewsDomains.has(domain);
+      const isGrammarDomain = grammarDomains.has(domain);
+      if (isGenericNews) {
         score -= 8;
       }
-      if (grammarDomains.has(domain)) {
+      if (isGrammarDomain) {
         score -= 8;
       }
       if (isRootDomain) {
@@ -364,22 +431,49 @@ export class SearXNGClient {
 
       // 6. Minimum Relevance Threshold (score must be at least 5)
       const MIN_RELEVANCE_SCORE = 5;
-      if (score < MIN_RELEVANCE_SCORE) {
+      if (score >= MIN_RELEVANCE_SCORE) {
+        scoredCandidates.push({
+          raw: item,
+          domain,
+          isRootDomain,
+          score,
+          coreMatchCount,
+        });
+      } else {
+        // Track controlled fallback candidates ONLY if not generic news, grammar, or root landing page
+        const FALLBACK_MIN_SCORE = 2;
+        if (
+          !isGenericNews &&
+          !isGrammarDomain &&
+          !isRootDomain &&
+          (coreKeywords.length === 0 || coreMatchCount >= 1) &&
+          score >= FALLBACK_MIN_SCORE
+        ) {
+          fallbackCandidates.push({
+            raw: item,
+            domain,
+            isRootDomain,
+            score,
+            coreMatchCount,
+          });
+        }
         rejectedIrrelevant++;
-        continue;
       }
+    }
 
-      scoredCandidates.push({
-        raw: item,
-        domain,
-        isRootDomain,
-        score,
-        coreMatchCount,
-      });
+    let finalPool = scoredCandidates;
+    if (scoredCandidates.length === 0 && fallbackCandidates.length > 0) {
+      finalPool = fallbackCandidates;
+      const selectedFallbackCount = Math.min(fallbackCandidates.length, 8);
+      rejectedIrrelevant = Math.max(0, rejectedIrrelevant - selectedFallbackCount);
+      console.warn(
+        `[SearXNGClient] Fallback ranking activated for "${searchHeading || originalUserQuery}": ` +
+          `candidates=${originalCount}, strictPassed=0, fallbackPassed=${fallbackCandidates.length}, selected=${selectedFallbackCount}`
+      );
     }
 
     // Sort by relevance score descending
-    scoredCandidates.sort((a, b) => {
+    finalPool.sort((a, b) => {
       if (a.score !== b.score) {
         return b.score - a.score;
       }
@@ -388,7 +482,7 @@ export class SearXNGClient {
 
     // 7. Select final results: prefer 4 highly relevant results over 8 mixed-quality results.
     // Do not force 5-8 if fewer pass. Maximum cap is 8.
-    const selectedSlice = scoredCandidates.slice(0, 8);
+    const selectedSlice = finalPool.slice(0, 8);
 
     const sources: SourceReference[] = selectedSlice.map((candidate, idx) => ({
       id: `S${idx + 1}`,
