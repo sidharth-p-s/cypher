@@ -46,7 +46,7 @@ flowchart TD
 - **Qwen 3.5 9B Support**: Configured to leverage Qwen's instruction following and thinking output.
 - **Streaming Responses**: Token-by-token SSE streaming with generation metrics (tokens/sec, evaluation time, token count).
 - **Think Mode**:
-  - Streams and parses model-provided thinking content (`message.thinking` or `<think>...</think>` blocks returned by Ollama when thinking is enabled).
+  - Streams and parses model-provided thinking content (`message.thinking` or `<think>...</think>` blocks returned by Ollama when thinking is enabled). Thinking-output support and formatting may vary depending on the selected Ollama model.
   - Collapsible Thought Process block with execution timers and copy support.
   - Independent toggle switches on both the header and chat input.
 - **Model Detection & Settings**:
@@ -80,7 +80,7 @@ flowchart TD
   - **Documentation & Tutorials**: Preserves function signatures, parameter tables, and implementation steps.
 - **Deterministic Programmatic Scoring & Budgeting**:
   - Scores sections based on keyword density, presence of code, API definitions, and dates without additional LLM calls.
-  - Enforces per-page (`6,000` characters) and global extracted content budgets (`6,000` characters / approx. `1,500` tokens across up to `5` sources) to fit within the prompt budget.
+  - Enforces a maximum of `6,000` readable characters per page and a global extracted content budget of `6,000` characters (estimated at approximately `1,500` tokens; actual token count varies by model/content) across up to `5` sources passed to Qwen.
 
 ### 5. AI Answer Generation & Source-Linked Citations
 - **Stage 3 Synthesis**: Qwen receives the original user question, generated search heading, search snippets, extracted webpage content (when available), and source identifiers (`[S1]`, `[S2]`).
@@ -115,7 +115,7 @@ Resource limits and search extraction behavior are configured in [`server/search
 | `maxDownloadedHtmlBytes` | `2097152` | Download stream limit per page (2 MB) |
 | `maxExtractedCharsPerPage` | `6000` | Maximum readable characters extracted per webpage |
 | `maxSourcesPassedToQwen` | `5` | Maximum sources with extracted content passed to Qwen |
-| `totalExtractedContentBudgetChars` | `6000` | Global extracted content character budget |
+| `totalExtractedContentBudgetChars` | `6000` | Global extracted content character budget (approx. 1,500-token estimate) |
 | `maxRedirectHops` | `3` | Maximum HTTP redirect hops permitted with SSRF re-check |
 
 ### Environment Variables
@@ -165,8 +165,8 @@ Cypher manages all three services together on the `cypher-net` bridge network vi
 
 1. **Prepare the SearXNG configuration directory**:
    - Ensure the host SearXNG config directory exists and contains `settings.yml` with `json` output enabled under `search.formats` (alongside `html`).
-   - In [`docker-compose.yml`](docker-compose.yml), the `searxng` service currently mounts `/home/sidharth/localmind/searxng/config:/etc/searxng:rw`; update this host path if deploying on another machine.
-   - The `searxng_cache` named volume (`/var/cache/searxng`) is created automatically by Docker Compose on `docker compose up -d --build` and persists across container recreation and normal `docker compose down` (avoid `docker compose down -v`, which removes named volumes).
+   - In [`docker-compose.yml`](docker-compose.yml), the `searxng` service currently mounts `/home/sidharth/localmind/searxng/config:/etc/searxng:rw` as an example/current-machine host path. When deploying on another machine, update the host-side bind-mount path to match your local directory while keeping the container destination `/etc/searxng` unchanged.
+   - The `searxng_cache` named volume (`/var/cache/searxng`) is created automatically by Docker Compose on `docker compose up -d --build` and persists across container recreation and normal `docker compose down`.
 2. **Prepare the environment file**:
    ```bash
    cd cypher
@@ -192,9 +192,12 @@ curl -s http://localhost:3000/api/health
 # Rebuild and recreate after code updates (preserves cypher_data and searxng_cache)
 docker compose up -d --build --force-recreate
 
-# Stop all three services without removing volumes (avoid -v to preserve data)
+# Stop all three services without removing named volumes
 docker compose down
 ```
+
+> [!WARNING]
+> **SQLite & Volume Persistence Warning:** Embedded SQLite data is stored in the `cypher_data` Docker named volume (`/data/cypher.db`). Always back up the database before performing destructive Docker volume operations. Normal `docker compose down` preserves named volumes, whereas `docker compose down -v` permanently removes both `cypher_data` and `searxng_cache` — do not run `docker compose down -v` unless you intentionally want to delete all persistent application data.
 
 Open `http://127.0.0.1:3000` in your browser.
 
@@ -202,11 +205,14 @@ Open `http://127.0.0.1:3000` in your browser.
 
 ### Option B: Native Development
 
-Native development runs the Express TypeScript backend (`tsx watch --env-file-if-exists=.env.development`) and Vite dev server (`http://localhost:5173`, proxying `/api` to `127.0.0.1:3001` via [`vite.config.ts`](vite.config.ts)):
+Native development runs the Express TypeScript backend (`tsx watch --env-file-if-exists=.env.development`) and Vite dev server (`http://localhost:5173`, proxying `/api` to `127.0.0.1:3001` via [`vite.config.ts`](vite.config.ts)), without needing to run the full production stack (`cypher-app` and `cypher-api`):
 
-1. Ensure `.env.development` is configured for your host (for example, `OLLAMA_BASE_URL=http://172.17.0.1:11434`, `SEARXNG_BASE_URL=http://127.0.0.1:8080`, and a valid `DATABASE_PATH`).
-2. Ensure SearXNG is reachable on `127.0.0.1:8080` (for example, by running the `searxng` service from `docker compose up -d searxng`).
-3. Install dependencies and start both processes:
+1. Ensure `.env.development` is configured for your host with the host-side service URLs (for example, `OLLAMA_BASE_URL=http://172.17.0.1:11434`, `SEARXNG_BASE_URL=http://127.0.0.1:8080`, and a valid `DATABASE_PATH`).
+2. Start SearXNG independently on `127.0.0.1:8080` using the project's Docker Compose service (Docker must be running):
+   ```bash
+   docker compose up -d searxng
+   ```
+3. Install dependencies and start both native processes:
    ```bash
    cd cypher
    npm install
