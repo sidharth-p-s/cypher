@@ -148,8 +148,8 @@ Resource limits and search extraction behavior are configured in [`server/search
    - Note that `172.17.0.1` is specific to the current host's Docker bridge interface and may differ on another machine.
 
 2. **Runtime Tooling** (choose based on how you run Cypher):
-   - **Docker Production**: Docker Engine and Docker Compose (`docker compose`). SearXNG is included directly in [`docker-compose.yml`](docker-compose.yml) — do not install or run a separate SearXNG instance.
-   - **Native Development**: Node.js 22+ and npm.
+   - **Docker Production**: The current production deployment uses Docker Compose to run the frontend, backend, and SearXNG services, so Docker Engine and Docker Compose must be installed on the host before following the Docker deployment instructions (see the [official Docker installation documentation](https://docs.docker.com/engine/install/)). SearXNG is included directly in [`docker-compose.yml`](docker-compose.yml) — do not install or run a separate SearXNG instance.
+   - **Native Development**: Node.js 22+ and npm (runs the Express backend and Vite frontend directly on the host; Docker is only needed if you launch SearXNG via `docker compose up -d searxng`).
 
 ---
 
